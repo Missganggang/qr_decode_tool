@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>二维码解析工具</title>
+    <style>
+        body { font-family: system-ui, -apple-system, Segoe UI, Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 24px; }
+        .wrap { max-width: 880px; margin: 0 auto; }
+        .card { border: 1px solid #ddd; border-radius: 14px; padding: 18px; box-shadow: 0 1px 8px rgba(0,0,0,.04); }
+        .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+        .drop {
+            margin-top: 14px;
+            border: 2px dashed #bbb; border-radius: 14px;
+            padding: 18px; text-align: center;
+            background: #fafafa;
+        }
+        .drop.drag { border-color: #4a90e2; background: #f3f8ff; }
+        button { padding: 10px 14px; border: 1px solid #ccc; border-radius: 10px; background: #fff; cursor: pointer; }
+        button:hover { background: #f6f6f6; }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        input[type="file"] { display: none; }
+        .hint { color: #555; line-height: 1.6; }
+        .preview { margin-top: 14px; display: none; }
+        .preview img { max-width: 100%; border-radius: 12px; border: 1px solid #eee; }
+        .out { margin-top: 14px; }
+        textarea { width: 100%; min-height: 160px; padding: 12px; border-radius: 12px; border: 1px solid #ddd; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .err { color: #b00020; white-space: pre-wrap; }
+        .small { font-size: 12px; color: #777; }
+        .pill { display:inline-block; padding: 4px 10px; border-radius: 999px; border: 1px solid #ddd; font-size: 12px; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <div class="card">
+        <h2 style="margin: 0 0 10px;">二维码解析工具</h2>
+        <div class="hint">
+            ✅ 支持：<b>Ctrl+V 粘贴 QQ/微信截图</b>（剪贴板里的图片） / 拖拽图片 / 选择图片文件<br/>
+            解析结果会输出在下面文本框。
+        </div>
+
+        <div class="row" style="margin-top: 12px;">
+            <button id="btnPick">选择图片</button>
+            <button id="btnCopy" disabled>一键复制</button>
+            <button id="btnClear">清空</button>
+            <span class="small pill" id="copyTip" style="display:none;"></span>
+            <input id="file" type="file" accept="image/*" />
+        </div>
+
+        <div id="drop" class="drop" tabindex="0">
+            <div style="font-size: 16px;">把图片拖到这里，或者在这里直接按 <b>Ctrl+V</b> 粘贴截图</div>
+            <div class="small" style="margin-top: 8px;">（建议截图里二维码尽量清晰、占比大一些）</div>
+        </div>
+
+        <div class="preview" id="preview">
+            <div class="small" style="margin: 10px 0 6px;">预览：</div>
+            <img id="img" alt="preview" />
+        </div>
+
+        <div class="out">
+            <div id="status" class="small" style="margin-bottom: 8px;"></div>
+            <textarea id="result" placeholder="解析结果会显示在这里..."></textarea>
+            <div id="error" class="err" style="margin-top: 10px;"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const fileInput = document.getElementById('file');
+    const btnPick = document.getElementById('btnPick');
+    const btnCopy = document.getElementById('btnCopy');
+    const btnClear = document.getElementById('btnClear');
+    const copyTip = document.getElementById('copyTip');
+
+    const drop = document.getElementById('drop');
+    const preview = document.getElementById('preview');
+    const img = document.getElementById('img');
+    const result = document.getElementById('result');
+    const status = document.getElementById('status');
+    const errorBox = document.getElementById('error');
+
+    btnPick.onclick = () => fileInput.click();
+
+    btnClear.onclick = () => {
+        result.value = '';
+        status.textContent = '';
+        errorBox.textContent = '';
+        preview.style.display = 'none';
+        img.src = '';
+        btnCopy.disabled = true;
+        showCopyTip('');
+    };
+
+    btnCopy.onclick = async () => {
+        const text = (result.value || '').trim();
+        if (!text) return;
+
+        try {
+            // 优先用现代 API
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                // 兼容非安全上下文 / 老浏览器
+                result.focus();
+                result.select();
+                const ok = document.execCommand('copy');
+                if (!ok) throw new Error('复制失败：浏览器不支持 copy 命令');
+                window.getSelection()?.removeAllRanges();
+            }
+            showCopyTip('已复制到剪贴板 ✅', true);
+        } catch (e) {
+            showCopyTip('复制失败：' + e, false);
+        }
+    };
+
+    function showCopyTip(msg, ok) {
+        if (!msg) {
+            copyTip.style.display = 'none';
+            copyTip.textContent = '';
+            return;
+        }
+        copyTip.style.display = 'inline-block';
+        copyTip.textContent = msg;
+        copyTip.style.color = ok ? '#1b5e20' : '#b00020';
+        // 2 秒后自动隐藏
+        clearTimeout(showCopyTip._t);
+        showCopyTip._t = setTimeout(() => {
+            copyTip.style.display = 'none';
+            copyTip.textContent = '';
+        }, 2000);
+    }
+
+    // 当用户手动编辑文本框时，实时控制复制按钮可用性
+    result.addEventListener('input', () => {
+        btnCopy.disabled = !(result.value || '').trim();
+    });
+
+    fileInput.addEventListener('change', async () => {
+        if (!fileInput.files || fileInput.files.length === 0) return;
+        await handleFile(fileInput.files[0]);
+        fileInput.value = '';
+    });
+
+    // 拖拽
+    drop.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        drop.classList.add('drag');
+    });
+    drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+    drop.addEventListener('drop', async (e) => {
+        e.preventDefault();
+        drop.classList.remove('drag');
+        const f = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) await handleFile(f);
+    });
+
+    // 粘贴（QQ/微信截图一般会把图片放剪贴板）
+    drop.addEventListener('paste', onPaste);
+    document.addEventListener('paste', onPaste);
+
+    async function onPaste(e) {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+
+        for (const it of items) {
+            if (it.type && it.type.startsWith('image/')) {
+                const blob = it.getAsFile();
+                if (blob) {
+                    await handleFile(blob);
+                    e.preventDefault();
+                    return;
+                }
+            }
+        }
+    }
+
+    async function handleFile(file) {
+        errorBox.textContent = '';
+        status.textContent = '正在上传并解析...';
+        btnCopy.disabled = true;
+        showCopyTip('');
+
+        // 预览
+        const url = URL.createObjectURL(file);
+        img.src = url;
+        preview.style.display = 'block';
+
+        try {
+            const fd = new FormData();
+            fd.append('file', file, file.name || 'pasted.png');
+
+            const resp = await fetch('/api/decode', { method: 'POST', body: fd });
+            const data = await resp.json();
+
+            if (!resp.ok || !data.ok) {
+                throw new Error(data.error || ('解析失败，HTTP ' + resp.status));
+            }
+
+            status.textContent = `解析成功：${data.count} 个二维码`;
+
+            // ✅ 去掉【1】【2】等序号，只输出内容
+            // 多个二维码用空行分隔（你也可以改成 '\n'）
+            const texts = (data.items || [])
+                .map(x => String(x.text || '').trim())
+                .filter(Boolean);
+
+            result.value = texts.join('\n\n');
+
+            btnCopy.disabled = texts.length === 0;
+            if (texts.length === 0) {
+                throw new Error('未识别到二维码内容（内容为空）');
+            }
+        } catch (err) {
+            status.textContent = '解析失败';
+            errorBox.textContent = String(err);
+            btnCopy.disabled = true;
+        } finally {
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }
+    }
+</script>
+</body>
+</html>
